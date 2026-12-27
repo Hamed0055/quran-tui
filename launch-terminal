@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+set -euo pipefail
+reader="$(dirname -- "$0")/quran-minimal-cli"
+case "${0##*/}" in
+    quran-kitty)
+        exec kitty --app-id org.offline.QuranReader.Kitty --start-as=maximized \
+            --title "Quran Reader" "$reader" --tui "$@"
+        ;;
+    quran-foot)
+        exec foot --app-id=org.offline.QuranReader.Foot --maximized \
+            --title="Quran Reader" "$reader" --tui "$@"
+        ;;
+    *)
+        echo 'Run ./run.sh install-menu, then use quran-kitty or quran-foot.' >&2
+        exit 2
+        ;;
+esac

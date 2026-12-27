@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Quran Reader (@NAME@)
+Comment=Offline Arabic and English reading in @NAME@
+Exec=/usr/bin/quran-@TERM@
+TryExec=@TERM@
+Icon=org.offline.QuranReader.@NAME@
+StartupWMClass=org.offline.QuranReader.@NAME@
+Terminal=false
+Categories=Education;Literature;
+Keywords=Quran;Arabic;English;Reading;@NAME@;
