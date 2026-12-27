@@ -1,0 +1,79 @@
+# Maintainer: Hamed0055 <178410172+Hamed0055 at users dot noreply dot github dot com>
+pkgname=quran-tui
+pkgver=1.0.0
+pkgrel=2
+pkgdesc='Offline bilingual Quran reader with terminal graphics, search and reading plans'
+arch=('x86_64')
+url='https://github.com/Hamed0055/quran-tui'
+license=('MIT' 'OFL-1.1' 'CC-BY-3.0' 'CC-BY-ND-4.0' 'CC-BY-SA-4.0')
+depends=('bash' 'coreutils')
+makedepends=('cargo' 'desktop-file-utils')
+checkdepends=('python')
+optdepends=('hicolor-icon-theme: desktop icon hierarchy'
+            'kitty: maximized Kitty launcher and graphics'
+            'foot: maximized Wayland launcher with Sixel rendering')
+options=('!strip' '!debug' '!lto' '!buildflags')
+source=("$url/releases/download/v$pkgver/$pkgname-src-$pkgver.tar.gz"
+        "$url/releases/download/v$pkgver/$pkgname-vendor-$pkgver.tar.gz")
+sha256sums=('ace164db99e4eca39b547cd868c67b6650804bf7c035b2efaf57e01eb252731a'
+            'cb594a135c3822e519fe4539c8ae65afcd0aa2b55735cccabbd21bc2d65779ae')
+
+prepare() {
+    cd "$pkgname-$pkgver"
+    ln -sfn ../vendor vendor
+    mkdir -p "$srcdir/cargo-home"
+    sed "s|^directory = .*|directory = \"$srcdir/vendor\"|" offline.toml > "$srcdir/cargo-home/config.toml"
+}
+
+_build_env() {
+    export CARGO_HOME="$srcdir/cargo-home" CARGO_NET_OFFLINE=true
+    export CARGO_TARGET_DIR="$srcdir/$pkgname-$pkgver/target"
+    unset CARGO_ENCODED_RUSTFLAGS
+    export RUSTFLAGS="-C target-cpu=x86-64 -C target-feature=+crt-static --remap-path-prefix=$srcdir=/usr/src/$pkgname"
+}
+
+build() {
+    cd "$pkgname-$pkgver"
+    _build_env
+    cargo build --release --frozen
+}
+
+check() {
+    cd "$pkgname-$pkgver"
+    _build_env
+    local bin=target/$CARCH-unknown-linux-gnu/release/quran
+    ./tests/check.sh
+    python tests/terminal.py "$bin"
+    [[ $("$bin" --version) == "quran $pkgver" ]]
+    if readelf -l "$bin" | grep -q INTERP; then
+        echo 'Unexpected ELF interpreter' >&2
+        return 1
+    fi
+}
+
+package() {
+    cd "$pkgname-$pkgver"
+    local term id entry file
+    local licenses="$pkgdir/usr/share/licenses/$pkgname"
+    install -Dm755 target/$CARCH-unknown-linux-gnu/release/quran "$pkgdir/usr/bin/quran-tui"
+    ln -s quran-tui "$pkgdir/usr/bin/quran"
+    ln -s quran-tui "$pkgdir/usr/bin/quran-minimal-cli"
+    for term in kitty foot; do
+        id="org.offline.QuranReader.${term^}"
+        install -Dm755 launch-terminal "$pkgdir/usr/bin/quran-$term"
+        install -Dm644 assets/quran-reader.png "$pkgdir/usr/share/icons/hicolor/512x512/apps/$id.png"
+        entry="$pkgdir/usr/share/applications/$id.desktop"
+        install -Dm644 packaging/arch/reader.desktop.in "$entry"
+        sed -i "s/@NAME@/${term^}/g;s/@TERM@/$term/g" "$entry"
+        desktop-file-validate "$entry"
+    done
+    install -Dm644 LICENSE "$licenses/LICENSE"
+    install -Dm644 assets/NOTICE.txt "$licenses/NOTICE.txt"
+    for file in vendor/*/{LICENSE*,NOTICE*,COPYING*,UNLICENSE*}; do
+        if [[ -f $file ]]; then
+            install -Dm644 "$file" "$licenses/crates/${file#vendor/}"
+        fi
+    done
+    install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
+    install -Dm644 packaging/arch/README.md "$pkgdir/usr/share/doc/$pkgname/arch.md"
+}

@@ -1,0 +1,28 @@
+# Maintainer: Hamed0055 <178410172+Hamed0055 at users dot noreply dot github dot com>
+pkgname=quran-tui-bin
+pkgver=1.0.0
+pkgrel=1
+pkgdesc='Offline bilingual Quran reader with terminal graphics, search and reading plans'
+arch=('x86_64')
+url='https://github.com/Hamed0055/quran-tui'
+license=('MIT' 'OFL-1.1' 'CC-BY-3.0' 'CC-BY-ND-4.0' 'CC-BY-SA-4.0')
+depends=('bash' 'coreutils')
+optdepends=('hicolor-icon-theme: desktop icon hierarchy'
+            'kitty: maximized Kitty launcher and graphics'
+            'foot: maximized Wayland launcher with Sixel rendering')
+options=('!strip' '!debug' '!lto' '!buildflags')
+provides=("quran-tui=$pkgver")
+conflicts=('quran-tui')
+source=("$url/releases/download/v$pkgver/quran-tui-$pkgver-$CARCH.tar.gz")
+sha256sums=('6502651eb4d57d6d30c68d5779f78b73856484b4a0f4aa9655827555444474e1')
+
+check() {
+    [[ $(usr/bin/quran-tui --version) == "quran $pkgver" ]]
+    usr/bin/quran-tui --verify
+}
+
+package() {
+    cp -a --no-preserve=ownership usr "$pkgdir/"
+    mv "$pkgdir/usr/share/licenses/quran-tui" "$pkgdir/usr/share/licenses/$pkgname"
+    mv "$pkgdir/usr/share/doc/quran-tui" "$pkgdir/usr/share/doc/$pkgname"
+}
