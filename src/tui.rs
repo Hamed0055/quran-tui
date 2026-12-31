@@ -623,7 +623,7 @@ const HELP_LINES: &[&str] = &[
     "Pronunciation is approximate. Learn exact sounds from a reciter.",
     "ā, ī, ū: long vowels. kh: Scottish loch. th: thin. dh: this.",
     "ʾ: glottal stop. ʿ: ayn. Dots below consonants distinguish sounds.",
-    "The whole-surah schedule starts at 2. Day 30 stays separate.",
+    "Each day starts with Al-Fatihah. Day 30 stays separate.",
     "Riyadh dates. Friday marks and the ordinary place are independent.",
     "Text mode relies on the terminal for Arabic and font sizes.",
 ];
