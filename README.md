@@ -63,7 +63,7 @@ CLI output is logical-order UTF-8, suitable for copying and pipes. Viewing it de
 | Home / End | First / last verse or list entry |
 | E / R | Toggle English translation / pronunciation |
 | B / M | Toggle bookmark / open bookmarks. In bookmarks, B removes a mark, E exports, I imports. |
-| T / P | Start today's portion / open all 30 days. Space toggles completion and Left / Right picks a surah within the day. |
+| T / P | Start today's portion / open all 30 days. In the plan, Enter starts the selected surah, R resumes the saved verse, Space toggles completion and Left / Right picks a surah. |
 | V | Start Friday reading from any of the three surahs |
 | Enter | Advance within the daily portion or complete it on its last surah. On Friday, mark the current surah and continue. |
 | D | Mark the whole active day done, even mid-portion. On Friday, mark only the current surah and continue. |
@@ -91,7 +91,11 @@ The TUI keeps its own state under `$XDG_DATA_HOME/org.offline.QuranReader.Tui` (
 
 Completing a portion shows its surah range and your monthly count. A check mark stays in the header when you read a completed portion outside plan mode. Use P and Space to reopen a day.
 
-The 30-day plan uses the supplied whole-surah groups. Day 1 starts at Al-Baqarah. Day 30 stays separate in a 29-day month. The Umm al-Qura date is computed in Riyadh time with an optional adjustment of up to two days. Friday marks reset at midnight in Riyadh. Completing Al-Kahf, Ya-Sin and Al-Mulk restores the ordinary reading position.
+Each day begins with all seven verses of Al-Fatihah, followed by the assigned surahs. The counter shows the current verse and total for the day. For example, Day 1 goes from `1-293` at Al-Fatihah 1 to `8-293` at Al-Baqarah 1. The progress bar follows the same count. J and K cross surah boundaries within a portion. Selecting the last verse marks the day complete, including when using End or jumping directly to it.
+
+Opening the reader without a reference resumes the active portion. Each day's position is saved locally for the current Hijri month. Exports retain bookmarks and completed days. Printing `--today` always starts with Al-Fatihah and leaves progress unchanged.
+
+Day 30 stays separate in a 29-day month. The Umm al-Qura date is computed in Riyadh time with an optional adjustment of up to two days. Friday marks reset at midnight in Riyadh. Completing Al-Kahf, Ya-Sin and Al-Mulk restores the ordinary reading position.
 
 ## Build, verify and export
 

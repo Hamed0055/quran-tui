@@ -115,6 +115,7 @@ impl Reader {
             Plan => vec![
                 vec![
                     enter("Start"),
+                    shortcut("R", "Resume"),
                     button(K::Char(' '), "Space", "Toggle done"),
                     back,
                 ],

@@ -74,19 +74,17 @@ pub(super) fn print_command(
                     .is_some_and(|set| set.contains(&day));
                 writeln!(
                     out,
-                    "{} {day:2} [{}] {}",
+                    "{} {day:2} [{}] {} {}",
                     if d == day { ">" } else { " " },
                     if done { "x" } else { " " },
+                    st.plan_count(&m, day),
                     portion(day)
                 )?
             }
         }
         _ => {
             let chapters = match action {
-                "--today" => {
-                    let [lo, hi] = PORTIONS[hijri(st.options.offset).0 - 1];
-                    (lo..=hi).collect()
-                }
+                "--today" => daily_surahs(hijri(st.options.offset).0).collect(),
                 "--friday" => FRIDAY.to_vec(),
                 _ => vec![p.0],
             };

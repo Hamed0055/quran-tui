@@ -171,6 +171,9 @@ pub struct State {
     pub progress: Backup,
     pub date: String,
     pub friday: BTreeSet<usize>,
+    pub plan_month: String,
+    pub plan_positions: BTreeMap<usize, Place>,
+    pub active_day: Option<usize>,
 }
 pub fn dir() -> PathBuf {
     std::env::var_os("XDG_DATA_HOME")
@@ -213,6 +216,25 @@ impl State {
         s.progress.bookmarks.retain(|k| parse_key(k).is_some());
         s.refresh();
         Ok(s)
+    }
+    pub fn plan_count(&self, month: &str, day: usize) -> String {
+        let total = daily_total(day);
+        let current = if self
+            .progress
+            .months
+            .get(month)
+            .is_some_and(|set| set.contains(&day))
+        {
+            total
+        } else if self.plan_month == month {
+            self.plan_positions
+                .get(&day)
+                .and_then(|&p| daily_index(day, p))
+                .unwrap_or(0)
+        } else {
+            0
+        };
+        format!("{current}-{total}")
     }
     pub fn save(&self) -> Result<()> {
         fs::create_dir_all(dir())?;
@@ -296,12 +318,36 @@ pub fn hijri(offset: i32) -> (usize, String, String) {
     ][m as usize - 1];
     (day, format!("{y}-{m:02}"), format!("{day} {name} {y} AH"))
 }
+pub fn daily_surahs(day: usize) -> impl Iterator<Item = usize> {
+    let [lo, hi] = PORTIONS[day - 1];
+    std::iter::once(1).chain(lo..=hi)
+}
+pub fn daily_total(day: usize) -> usize {
+    daily_surahs(day).map(|s| COUNTS[s - 1]).sum()
+}
+pub fn daily_index(day: usize, p: Place) -> Option<usize> {
+    if !(1..=30).contains(&day) || !valid(p) {
+        return None;
+    }
+    let mut index = p.1;
+    for s in daily_surahs(day) {
+        if s == p.0 {
+            return Some(index);
+        }
+        index += COUNTS[s - 1];
+    }
+    None
+}
 pub fn portion(d: usize) -> String {
     let [a, b] = PORTIONS[d - 1];
     if a == b {
-        format!("{a}  {}", NAMES[a - 1])
+        format!("1 Al-Fatihah + {a}  {}", NAMES[a - 1])
     } else {
-        format!("{a}-{b}  {} - {}", NAMES[a - 1], NAMES[b - 1])
+        format!(
+            "1 Al-Fatihah + {a}-{b}  {} - {}",
+            NAMES[a - 1],
+            NAMES[b - 1]
+        )
     }
 }
 

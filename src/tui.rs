@@ -102,23 +102,42 @@ impl Reader {
             self.seq = self.suspended.take()
         }
         if let Some(Sequence::Daily(day)) = self.seq {
-            let [a, b] = PORTIONS[day - 1];
-            if !(a..=b).contains(&p.0) {
+            if daily_index(day, p).is_none() {
                 self.seq = None
             }
         }
         self.p = p;
         self.page = Read;
         self.reset_view();
-        if !self.is_friday() {
-            self.st.place = p
+        self.record_place();
+    }
+    fn record_place(&mut self) {
+        if self.is_friday() {
+            return;
+        }
+        self.st.place = self.p;
+        let Some(Sequence::Daily(day)) = self.seq else {
+            self.st.active_day = None;
+            return;
+        };
+        if self.st.plan_month != self.month {
+            self.st.plan_positions.clear();
+            self.st.plan_month.clone_from(&self.month);
+        }
+        self.st.active_day = Some(day);
+        self.st.plan_positions.insert(day, self.p);
+        if daily_index(day, self.p) == Some(daily_total(day)) {
+            self.complete();
         }
     }
     fn daily(&mut self, d: usize, s: usize) {
+        self.open_day(d, (s, 1))
+    }
+    fn open_day(&mut self, day: usize, place: Place) {
         self.suspended = None;
-        self.seq = Some(Sequence::Daily(d));
+        self.seq = Some(Sequence::Daily(day));
         self.month = self.date().1;
-        self.go((s, 1))
+        self.go(place)
     }
     fn friday(&mut self, s: usize) {
         if !self.is_friday() {
@@ -132,7 +151,8 @@ impl Reader {
             self.seq = self.suspended.take();
             self.go(self.st.place)
         } else {
-            self.seq = None
+            self.seq = None;
+            self.st.active_day = None;
         }
     }
     fn step(&mut self, n: isize) {
@@ -140,6 +160,15 @@ impl Reader {
         let next = if self.is_friday() {
             let i = FRIDAY.iter().position(|&v| v == s).unwrap();
             FRIDAY.get(i.wrapping_add_signed(n)).copied().unwrap_or(0)
+        } else if let Some(Sequence::Daily(day)) = self.seq {
+            let [lo, hi] = PORTIONS[day - 1];
+            match (s, n) {
+                (1, 1) => lo,
+                (1, -1) => return,
+                (_, -1) if s == lo => 1,
+                (_, 1) if s == hi => return,
+                _ => s.wrapping_add_signed(n),
+            }
         } else {
             s.wrapping_add_signed(n)
         };
@@ -179,8 +208,9 @@ impl Reader {
                         .entry(self.month.clone())
                         .or_default();
                     days.insert(day);
+                    let total = daily_total(day);
                     self.notice = format!(
-                        "Day {day} complete   {}/30 days   {}",
+                        "Day {day} complete   {}/30 days   {total}-{total}   {}",
                         days.len(),
                         portion(day)
                     )
@@ -188,6 +218,7 @@ impl Reader {
                     self.notice = "Month changed. No day marked.".into()
                 }
                 self.seq = None;
+                self.st.active_day = None;
             }
             None => {}
         }
@@ -321,7 +352,10 @@ impl Reader {
                 Err(e) => self.notice = e.to_string(),
             },
             Friday => self.friday(FRIDAY[self.sel]),
-            Plan => self.daily(self.sel + 1, PORTIONS[self.sel][0] + self.sub),
+            Plan => self.daily(
+                self.sel + 1,
+                daily_surahs(self.sel + 1).nth(self.sub).unwrap(),
+            ),
             Settings => self.adjust(1),
             Read => self.advance(),
             _ => self.page = Read,
@@ -337,6 +371,18 @@ impl Reader {
     }
     fn select_verse(&mut self, n: usize) {
         if !(1..=COUNTS[self.p.0 - 1]).contains(&n) {
+            if let Some(Sequence::Daily(day)) = self.seq {
+                if n == 0 && self.p.0 != 1 {
+                    let prev = if self.p.0 == PORTIONS[day - 1][0] {
+                        1
+                    } else {
+                        self.p.0 - 1
+                    };
+                    self.go((prev, COUNTS[prev - 1]));
+                } else if n > 0 {
+                    self.step(1);
+                }
+            }
             return;
         }
         if n > self.last_visible {
@@ -358,9 +404,7 @@ impl Reader {
             }
         }
         self.p.1 = n;
-        if !self.is_friday() {
-            self.st.place = self.p;
-        }
+        self.record_place();
     }
     fn scroll(&mut self, forward: bool) {
         if forward {
@@ -369,6 +413,10 @@ impl Reader {
                 self.p = p;
                 self.offset = offset
             } else {
+                if matches!(self.seq, Some(Sequence::Daily(_))) {
+                    let end = COUNTS[self.p.0 - 1];
+                    self.select_verse(if self.p.1 == end { end + 1 } else { end });
+                }
                 return;
             }
         } else if let Some((p, offset)) = self.history.pop() {
@@ -379,9 +427,7 @@ impl Reader {
         }
         self.top = self.p.1;
         self.last_visible = self.top;
-        if !self.is_friday() {
-            self.st.place = self.p
-        }
+        self.record_place();
     }
     fn input(&mut self, k: K, ctrl: bool) -> bool {
         self.notice.clear();
@@ -439,7 +485,7 @@ impl Reader {
                 K::Char('p') => self.show(Plan),
                 K::Char('t') => {
                     let d = self.date().0;
-                    self.daily(d, PORTIONS[d - 1][0])
+                    self.daily(d, 1)
                 }
                 K::Char('v') => self.show(Friday),
                 K::Char('x') => self.stop(),
@@ -513,11 +559,19 @@ impl Reader {
                     self.filter()
                 }
             }
+            K::Char('r' | 'R') if self.page == Plan => {
+                let day = self.sel + 1;
+                let saved = self.st.plan_positions.get(&day).copied().filter(|&p| {
+                    self.st.plan_month == self.date().1 && daily_index(day, p).is_some()
+                });
+                self.open_day(day, saved.unwrap_or((1, 1)));
+            }
             K::Char(' ') if self.page == Plan => {
                 let month = self.date().1;
                 let days = self.st.progress.months.entry(month).or_default();
                 let day = self.sel + 1;
                 let status = if days.remove(&day) {
+                    self.st.plan_positions.remove(&day);
                     "reopened"
                 } else {
                     days.insert(day);
@@ -530,7 +584,7 @@ impl Reader {
                 self.sub = if k == K::Left {
                     self.sub.saturating_sub(1)
                 } else {
-                    (self.sub + 1).min(b - a)
+                    (self.sub + 1).min(b - a + 1)
                 }
             }
             K::Left | K::Right if self.page == Settings => {
@@ -747,12 +801,16 @@ impl<'a> Screen<'a> {
                 + 1;
             days.contains(&day).then_some(day)
         };
+        let (position, total) = match r.seq {
+            Some(Sequence::Daily(d)) => (daily_index(d, r.p).unwrap(), daily_total(d)),
+            _ => (a, COUNTS[s - 1]),
+        };
         let sub = match r.seq {
             Some(Sequence::Friday) => {
                 format!("Friday {}/3", r.st.friday.len())
             }
             Some(Sequence::Daily(d)) => {
-                format!("Day {d}   {}", portion(d))
+                format!("Day {d}   {position}-{total}   {}", portion(d))
             }
             None => completed().map_or_else(
                 || {
@@ -770,13 +828,13 @@ impl<'a> Screen<'a> {
                 |day| format!("[x] Day {day} complete"),
             ),
         };
-        self.put(
-            2,
-            2,
-            &format!("{s:03}  {}   {a}/{}    {sub}", NAMES[s - 1], COUNTS[s - 1]),
-            self.ink,
-            false,
-        );
+        let header = match r.seq {
+            Some(Sequence::Daily(day)) if self.w < 65 => {
+                format!("Day {day}  {position}-{total}  {s}:{a}  {}", NAMES[s - 1])
+            }
+            _ => format!("{s:03}  {}   {a}/{}    {sub}", NAMES[s - 1], COUNTS[s - 1]),
+        };
+        self.put(2, 2, &header, self.ink, false);
         let half = if o.adaptive() {
             (self.w * 46 / 100).min(1050 / self.cw)
         } else {
@@ -789,7 +847,7 @@ impl<'a> Screen<'a> {
                 self.put(
                     self.h,
                     2,
-                    &"━".repeat(((self.w - 2) * a / COUNTS[s - 1]).max(1)),
+                    &"━".repeat(((self.w - 2) * position / total).max(1)),
                     self.accent,
                     false,
                 );
@@ -913,7 +971,7 @@ impl<'a> Screen<'a> {
             }
         }
         if !r.focus {
-            let filled = (self.w - 2) * a / COUNTS[s - 1];
+            let filled = (self.w - 2) * position / total;
             self.put(self.h, 2, &"━".repeat(filled.max(1)), self.accent, false);
         }
     }
@@ -1105,13 +1163,14 @@ impl<'a> Screen<'a> {
                             .get(&month)
                             .is_some_and(|v| v.contains(&(i + 1)));
                     format!(
-                        "[{}]  Day {:2}   {} {} {}",
+                        "[{}] Day {:2}  {}  {} {} {}",
                         if done { "x" } else { " " },
                         i + 1,
+                        r.st.plan_count(&month, i + 1),
                         portion(i + 1),
                         if today == i + 1 { "Today" } else { "" },
                         if selected {
-                            format!(" > {}", NAMES[PORTIONS[i][0] + r.sub - 1])
+                            format!(" > {}", NAMES[daily_surahs(i + 1).nth(r.sub).unwrap() - 1])
                         } else {
                             String::new()
                         }
@@ -1235,9 +1294,19 @@ impl Drop for Guard {
 }
 pub fn run(st: State, mode: Mode, action: &str) -> Result<()> {
     let mut r = Reader::new(st, mode);
+    if action.is_empty() && r.st.plan_month == r.date().1 {
+        if let Some(day) = r.st.active_day.filter(|&day| {
+            daily_index(day, r.p).is_some() && r.st.plan_positions.get(&day) == Some(&r.p)
+        }) {
+            r.seq = Some(Sequence::Daily(day));
+            r.month.clone_from(&r.st.plan_month);
+        }
+    } else if action != "--friday" {
+        r.st.active_day = None;
+    }
     if action == "--today" {
         let d = r.date().0;
-        r.daily(d, PORTIONS[d - 1][0])
+        r.daily(d, 1)
     }
     if action == "--friday" {
         r.friday(18)
@@ -1329,6 +1398,59 @@ mod tests {
         )
     }
     #[test]
+    fn every_day_opens_with_fatihah_and_finishes_on_its_last_verse() {
+        let mut r = reader();
+        let month = r.date().1;
+        for (i, &[first, last]) in PORTIONS.iter().enumerate() {
+            let day = i + 1;
+            r.show(Plan);
+            r.sel = i;
+            r.input(K::Enter, false);
+            assert_eq!(r.p, (1, 1));
+            let total = 7 + COUNTS[first - 1..last].iter().sum::<usize>();
+            assert_eq!(r.st.plan_count(&month, day), format!("1-{total}"));
+            r.input(K::End, false);
+            r.input(K::Down, false);
+            assert_eq!(r.p, (first, 1));
+            assert_eq!(r.st.plan_count(&month, day), format!("8-{total}"));
+            r.input(K::Up, false);
+            assert_eq!(r.p, (1, 7));
+            r.input(K::Enter, false);
+            assert_eq!(r.p, (first, 1));
+            r.go((last, COUNTS[last - 1] - 1));
+            assert!(r.seq.is_some());
+            assert!(!r
+                .st
+                .progress
+                .months
+                .get(&month)
+                .is_some_and(|days| days.contains(&day)));
+            r.input(K::Char('j'), false);
+            assert!(r.seq.is_none());
+            assert!(r.st.progress.months[&month].contains(&day));
+            assert!(r.notice.contains(&format!("{total}-{total}")));
+        }
+    }
+    #[test]
+    fn resume_and_page_to_the_end_of_a_portion() {
+        let mut r = reader();
+        r.daily(22, 46);
+        r.go((46, 12));
+        r.stop();
+        r.daily(1, 1);
+        let state = serde_json::from_slice(&serde_json::to_vec(&r.st).unwrap()).unwrap();
+        let mut r = Reader::new(state, Mode::Text);
+        r.show(Plan);
+        r.sel = 21;
+        r.input(K::Char('r'), false);
+        assert_eq!(r.p, (46, 12));
+        r.go((49, 15));
+        r.next = None;
+        r.input(K::PageDown, false);
+        assert_eq!(r.p, (49, 18));
+        assert!(r.st.progress.months[&r.date().1].contains(&22));
+    }
+    #[test]
     fn friday_preserves_plan_and_place() {
         let mut r = reader();
         r.daily(1, 2);
@@ -1397,6 +1519,7 @@ mod tests {
         assert_eq!(r.page, Read);
         r.show(Plan);
         r.input(K::End, false);
+        r.input(K::Right, false); // Al-Fatihah to Al-Bayyinah
         r.input(K::Right, false);
         r.accept();
         assert_eq!(r.p, (99, 1))
