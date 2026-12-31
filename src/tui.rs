@@ -47,6 +47,10 @@ struct Reader {
     sub: usize,
     notice: String,
     focus: bool,
+    // The viewport and its continuation offset are independent of the selected verse.
+    top: usize,
+    backfill: bool,
+    last_visible: usize,
     offset: usize,
     next: Option<(Place, usize)>,
     history: Vec<(Place, usize)>,
@@ -73,6 +77,9 @@ impl Reader {
             sub: 0,
             notice: String::new(),
             focus: false,
+            top: p.1,
+            backfill: false,
+            last_visible: p.1,
             offset: 0,
             next: None,
             history: vec![],
@@ -102,8 +109,7 @@ impl Reader {
         }
         self.p = p;
         self.page = Read;
-        self.offset = 0;
-        self.history.clear();
+        self.reset_view();
         if !self.is_friday() {
             self.st.place = p
         }
@@ -166,13 +172,18 @@ impl Reader {
             }
             Some(Sequence::Daily(day)) => {
                 if self.month == self.date().1 {
-                    self.st
+                    let days = self
+                        .st
                         .progress
                         .months
                         .entry(self.month.clone())
-                        .or_default()
-                        .insert(day);
-                    self.notice = format!("Day {day} completed")
+                        .or_default();
+                    days.insert(day);
+                    self.notice = format!(
+                        "Day {day} complete   {}/30 days   {}",
+                        days.len(),
+                        portion(day)
+                    )
                 } else {
                     self.notice = "Month changed. No day marked.".into()
                 }
@@ -253,10 +264,9 @@ impl Reader {
         }
     }
     fn toggle_width(&mut self) {
+        self.reset_view();
         let o = &mut self.st.options;
         o.auto_width = Some(!o.adaptive());
-        self.offset = 0;
-        self.history.clear();
         self.notice = if o.adaptive() {
             "Automatic column width".into()
         } else {
@@ -264,9 +274,8 @@ impl Reader {
         };
     }
     fn adjust(&mut self, d: i32) {
+        self.reset_view();
         let o = &mut self.st.options;
-        self.offset = 0;
-        self.history.clear();
         match self.sel {
             0 => o.theme = (o.theme as i32 + d).rem_euclid(3) as u32,
             1 => o.font = (o.font as i32 + d).rem_euclid(8) as u32,
@@ -318,19 +327,58 @@ impl Reader {
             _ => self.page = Read,
         }
     }
+    fn reset_view(&mut self) {
+        self.offset = 0;
+        self.backfill = false;
+        self.top = self.p.1;
+        self.last_visible = self.top;
+        self.history.clear();
+        self.next = None;
+    }
+    fn select_verse(&mut self, n: usize) {
+        if !(1..=COUNTS[self.p.0 - 1]).contains(&n) {
+            return;
+        }
+        if n > self.last_visible {
+            self.history.push(((self.p.0, self.top), self.offset));
+            self.top = n;
+            self.offset = 0;
+        } else if n < self.top {
+            // Return to the preceding page when stepping back across a boundary.
+            while self.history.last().is_some_and(|(p, _)| p.1 > n) {
+                self.history.pop();
+            }
+            if let Some((p, offset)) = self.history.pop() {
+                self.top = p.1;
+                self.offset = offset;
+            } else {
+                self.backfill = true;
+                self.top = n;
+                self.offset = 0;
+            }
+        }
+        self.p.1 = n;
+        if !self.is_friday() {
+            self.st.place = self.p;
+        }
+    }
     fn scroll(&mut self, forward: bool) {
         if forward {
             if let Some((p, offset)) = self.next {
-                self.history.push((self.p, self.offset));
+                self.history.push(((self.p.0, self.top), self.offset));
                 self.p = p;
                 self.offset = offset
+            } else {
+                return;
             }
         } else if let Some((p, offset)) = self.history.pop() {
             self.p = p;
             self.offset = offset
         } else {
-            self.go((self.p.0, self.p.1 - 1))
+            self.go((self.p.0, self.top - 1))
         }
+        self.top = self.p.1;
+        self.last_visible = self.top;
         if !self.is_friday() {
             self.st.place = self.p
         }
@@ -362,8 +410,8 @@ impl Reader {
             match k {
                 K::Char('q') => return false,
                 K::Char('k') if ctrl => self.show(Jump),
-                K::Char('j') | K::Down => self.go((s, a + 1)),
-                K::Char('k') | K::Up => self.go((s, a - 1)),
+                K::Char('j') | K::Down => self.select_verse(a + 1),
+                K::Char('k') | K::Up => self.select_verse(a - 1),
                 K::Home => self.go((s, 1)),
                 K::End => self.go((s, COUNTS[s - 1])),
                 K::Char(' ') | K::PageDown => self.scroll(true),
@@ -377,18 +425,15 @@ impl Reader {
                 K::Char('m') => self.show(Marks),
                 K::Char('e') => {
                     self.st.options.english = !self.st.options.english;
-                    self.history.clear();
-                    self.offset = 0
+                    self.reset_view();
                 }
                 K::Char('r') => {
                     self.st.options.roman = !self.st.options.roman;
-                    self.history.clear();
-                    self.offset = 0
+                    self.reset_view();
                 }
                 K::Char('f') => {
                     self.focus = !self.focus;
-                    self.offset = 0;
-                    self.history.clear();
+                    self.reset_view();
                 }
                 K::Char('a') => self.toggle_width(),
                 K::Char('p') => self.show(Plan),
@@ -471,9 +516,14 @@ impl Reader {
             K::Char(' ') if self.page == Plan => {
                 let month = self.date().1;
                 let days = self.st.progress.months.entry(month).or_default();
-                if !days.remove(&(self.sel + 1)) {
-                    days.insert(self.sel + 1);
-                }
+                let day = self.sel + 1;
+                let status = if days.remove(&day) {
+                    "reopened"
+                } else {
+                    days.insert(day);
+                    "complete"
+                };
+                self.notice = format!("Day {day} {status}   {}/30 days", days.len());
             }
             K::Left | K::Right if self.page == Plan => {
                 let [a, b] = PORTIONS[self.sel];
@@ -492,7 +542,7 @@ impl Reader {
                     offset: self.st.options.offset,
                     ..model::Settings::default()
                 };
-                self.offset = 0
+                self.reset_view();
             }
             K::Char('l') if self.page == Help => self.show(Sources),
             _ => {}
@@ -596,6 +646,10 @@ impl<'a> Screen<'a> {
         )
         .unwrap();
         let mut remaining = self.w - x + 1;
+        if s.is_ascii() && !s.bytes().any(|b| b.is_ascii_control()) {
+            self.out.push_str(&s[..s.len().min(remaining)]);
+            return;
+        }
         for g in s.graphemes(true) {
             if g.chars().any(char::is_control) {
                 continue;
@@ -685,6 +739,14 @@ impl<'a> Screen<'a> {
     fn read(&mut self, r: &mut Reader) {
         let (s, a) = r.p;
         let o = r.st.options.clone();
+        let completed = || {
+            let days = r.st.progress.months.get(&r.date().1)?;
+            let day = PORTIONS
+                .iter()
+                .position(|&[lo, hi]| (lo..=hi).contains(&s))?
+                + 1;
+            days.contains(&day).then_some(day)
+        };
         let sub = match r.seq {
             Some(Sequence::Friday) => {
                 format!("Friday {}/3", r.st.friday.len())
@@ -692,15 +754,20 @@ impl<'a> Screen<'a> {
             Some(Sequence::Daily(d)) => {
                 format!("Day {d}   {}", portion(d))
             }
-            None => format!(
-                "{}   {}   {}",
-                if o.english { "EN" } else { "" },
-                if o.roman { "ROM" } else { "" },
-                if o.flow && !o.english && !o.roman {
-                    "Continuous"
-                } else {
-                    ""
-                }
+            None => completed().map_or_else(
+                || {
+                    format!(
+                        "{}   {}   {}",
+                        if o.english { "EN" } else { "" },
+                        if o.roman { "ROM" } else { "" },
+                        if o.flow && !o.english && !o.roman {
+                            "Continuous"
+                        } else {
+                            ""
+                        }
+                    )
+                },
+                |day| format!("[x] Day {day} complete"),
             ),
         };
         self.put(
@@ -729,6 +796,7 @@ impl<'a> Screen<'a> {
             }
             return;
         }
+        r.backfill = false;
         let width = self.column_width(if o.adaptive() { 0 } else { o.width });
         let left = (self.w - width) / 2 + 1;
         // Reserve the same gutter opposite the verse number. On wide
@@ -738,17 +806,17 @@ impl<'a> Screen<'a> {
         let px = cols * self.cw;
         let mut y = 4;
         let end = self.h;
-        let mut first = true;
+        r.last_visible = r.top;
         r.next = None;
         let flow = o.flow && !o.english && !o.roman;
         if flow {
             self.flow(r, left, width, end)
         }
         if !flow {
-            'verses: for n in a..=COUNTS[s - 1] {
+            'verses: for n in r.top..=COUNTS[s - 1] {
                 let p = (s, n);
                 let from = y;
-                let mut skip = if n == a { r.offset } else { 0 };
+                let mut skip = if n == r.top { r.offset } else { 0 };
                 let mut line_no = 0;
                 let mut layers = Vec::with_capacity(4);
                 if n == 1 && !opening(s).is_empty() {
@@ -802,8 +870,8 @@ impl<'a> Screen<'a> {
                         if y == from {
                             let marked = r.st.progress.bookmarks.contains(&key(p));
                             let tag = format!("{}{:>3} ", if marked { "*" } else { " " }, n);
-                            self.put(y, body - 6, &tag, self.accent, first);
-                            first = false;
+                            self.put(y, body - 6, &tag, self.accent, n == a);
+                            r.last_visible = n;
                         }
                         if let Some(f) = f {
                             self.starts.push((y, rows, self.out.len()));
@@ -1239,8 +1307,7 @@ pub fn run(st: State, mode: Mode, action: &str) -> Result<()> {
             Event::Resize(..) => {
                 frame = frame::Frame::default();
                 r.bar_page = 0;
-                r.offset = 0;
-                r.history.clear()
+                r.reset_view()
             }
             _ => continue,
         }
@@ -1282,6 +1349,20 @@ mod tests {
         assert_eq!(r.p, (114, 1));
         r.advance();
         assert!(r.st.progress.months[&r.date().1].contains(&30));
+    }
+    #[test]
+    fn completion_feedback_tracks_actual_month_progress() {
+        let mut r = reader();
+        r.daily(22, 46);
+        r.input(K::Char('d'), false);
+        assert!(r.notice.starts_with("Day 22 complete   1/30 days"));
+        r.daily(22, 49);
+        r.input(K::Enter, false);
+        assert!(r.notice.starts_with("Day 22 complete   1/30 days"));
+        r.show(Plan);
+        r.sel = 21;
+        r.input(K::Char(' '), false);
+        assert!(r.notice.contains("reopened   0/30"));
     }
     #[test]
     fn month_rollover_does_not_mark_another_month() {

@@ -57,7 +57,7 @@ CLI output is logical-order UTF-8, suitable for copying and pipes. Viewing it de
 | / | Find a surah by Arabic or English name or number |
 | S | Search all three layers, ignoring case and vocalization. Arrow keys select a result and Enter opens it. |
 | G or Ctrl+K | Jump by verse or surah:ayah. Western, Arabic and Persian digits work. |
-| J / K or Down / Up | Next / previous verse |
+| J / K or Down / Up | Move the highlight to the next or previous verse. In paired rows, the page stays still until you reach its edge. |
 | Left / Right or [ / ] | Previous / next surah in the sequence |
 | Space or PgDn / PgUp | Next / previous screen, including long verses |
 | Home / End | First / last verse or list entry |
@@ -88,6 +88,8 @@ The graphical renderer shapes Arabic right to left with Rustybuzz, uses the glyp
 ## Saved progress
 
 The TUI keeps its own state under `$XDG_DATA_HOME/org.offline.QuranReader.Tui` (default `~/.local/share/org.offline.QuranReader.Tui`). One writer holds the profile lock at a time. Close the TUI before using CLI commands that modify progress. Settings, the current verse and Friday marks stay local. Bookmarks and monthly completions merge using the desktop reader's `quran-reader-progress-v1` format. Existing desktop and older terminal reader files are left untouched.
+
+Completing a portion shows its surah range and your monthly count. A check mark stays in the header when you read a completed portion outside plan mode. Use P and Space to reopen a day.
 
 The 30-day plan uses the supplied whole-surah groups. Day 1 starts at Al-Baqarah. Day 30 stays separate in a 29-day month. The Umm al-Qura date is computed in Riyadh time with an optional adjustment of up to two days. Friday marks reset at midnight in Riyadh. Completing Al-Kahf, Ya-Sin and Al-Mulk restores the ordinary reading position.
 

@@ -134,7 +134,8 @@ impl Fonts {
         let start = out.len();
         image(out, key.mode, &alpha, key.w, key.bg, key.fg);
         let data = &out[start..];
-        const LIMIT: usize = 256 * 1024;
+        // Keep the shaded and plain variants of a widescreen page together.
+        const LIMIT: usize = 768 * 1024;
         if data.len() <= LIMIT {
             while cache.bytes + data.len() > LIMIT || cache.images.len() >= 64 {
                 cache.bytes -= cache.images.pop_front().unwrap().1.len();

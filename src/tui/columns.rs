@@ -67,11 +67,28 @@ impl<'a> Screen<'a> {
     }
 
     pub(super) fn columns(&mut self, r: &mut Reader, half: usize) {
-        let (s, first) = r.p;
+        let (s, selected) = r.p;
         let o = &r.st.options;
         let mid = self.w.div_ceil(2);
         let cols = half - 6;
         let height = self.h - 4;
+        // After a jump there is no page history. Fit whole preceding rows
+        // above the selection so repeated Up moves stay on the same page.
+        if std::mem::take(&mut r.backfill) {
+            let mut remaining = height;
+            for n in (1..=selected).rev() {
+                let ar = self.cell((s, n), o, cols, true);
+                let en = self.cell((s, n), o, cols, false);
+                let tall = (ar.lines.len() * ar.rows).max(en.lines.len() * en.rows);
+                if tall > remaining {
+                    break;
+                }
+                r.top = n;
+                remaining = remaining.saturating_sub(tall + 1);
+            }
+        }
+        let first = r.top;
+        r.last_visible = first;
         let mut y = 4;
         let base = self.bg;
         let blend = |amount: u16| {
@@ -99,9 +116,10 @@ impl<'a> Screen<'a> {
                 r.next = Some((p, 0));
                 break;
             }
-            self.bg = if n == first { shade } else { base };
+            r.last_visible = n;
+            self.bg = if n == selected { shade } else { base };
             for row in y..y + tall {
-                if n == first {
+                if n == selected {
                     self.put(row, mid - half, &" ".repeat(half * 2 + 1), self.ink, false);
                 }
                 self.put(row, mid, "│", rule, false);
@@ -180,11 +198,8 @@ impl<'a> Screen<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn parallel_reading_keeps_verses_paired() {
-        let fonts = Fonts::new();
-        let mut r = Reader::new(State::default(), Mode::Text);
-        let mut screen = Screen {
+    fn text_screen(fonts: &Fonts) -> Screen<'_> {
+        Screen {
             out: String::new(),
             starts: vec![],
             w: 180,
@@ -192,12 +207,70 @@ mod tests {
             cw: 9,
             ch: 18,
             mode: Mode::Text,
-            fonts: &fonts,
+            fonts,
             bg: [255; 3],
             ink: [0; 3],
             accent: [20; 3],
             muted: [40; 3],
+        }
+    }
+
+    #[test]
+    fn highlight_moves_without_scrolling_and_returns_across_pages() {
+        let fonts = Fonts::new();
+        let mut r = Reader::new(State::default(), Mode::Text);
+        r.st.options.english = true;
+        r.daily(22, 46);
+        r.go((46, 12));
+        let render = |r: &mut Reader| {
+            let mut screen = text_screen(&fonts);
+            screen.draw(r);
+            screen.out
         };
+        let selected_row = |out: &str| {
+            let (before, _) = out.split_once("48;2;224;224;224m").unwrap();
+            before
+                .rsplit_once('H')
+                .unwrap()
+                .0
+                .rsplit_once('[')
+                .unwrap()
+                .1
+                .split_once(';')
+                .unwrap()
+                .0
+                .parse::<usize>()
+                .unwrap()
+        };
+        assert_eq!(selected_row(&render(&mut r)), 4);
+        let last = r.last_visible;
+        assert!(last > 12 && last < 35);
+        r.input(K::Down, false);
+        assert!(selected_row(&render(&mut r)) > 4);
+        assert_eq!((r.top, r.st.place), (12, (46, 13)));
+        for _ in 13..=last {
+            r.input(K::Char('j'), false);
+            render(&mut r);
+        }
+        assert_eq!(r.top, last + 1);
+        r.input(K::Up, false);
+        assert!(selected_row(&render(&mut r)) > 4);
+        assert_eq!((r.top, r.p.1), (12, last));
+        r.input(K::Char('d'), false);
+        assert!(render(&mut r).contains("1/30 days"));
+        r.input(K::Char('k'), false);
+        assert!(render(&mut r).contains("[x] Day 22 complete"));
+        r.go((46, 12));
+        r.input(K::Up, false);
+        assert!(selected_row(&render(&mut r)) > 4);
+        assert_eq!(r.p, (46, 11));
+    }
+
+    #[test]
+    fn parallel_reading_keeps_verses_paired() {
+        let fonts = Fonts::new();
+        let mut r = Reader::new(State::default(), Mode::Text);
+        let mut screen = text_screen(&fonts);
         r.go((1, 1));
         screen.draw(&mut r);
         // Inspect actual cursor positions, including RTL padding in text mode.
