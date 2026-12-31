@@ -1,7 +1,7 @@
 # Maintainer: Hamed0055 <178410172+Hamed0055 at users dot noreply dot github dot com>
 pkgname=quran-tui
-pkgver=1.0.0
-pkgrel=2
+pkgver=1.1.0
+pkgrel=1
 pkgdesc='Offline bilingual Quran reader with terminal graphics, search and reading plans'
 arch=('x86_64')
 url='https://github.com/Hamed0055/quran-tui'
@@ -15,7 +15,7 @@ optdepends=('hicolor-icon-theme: desktop icon hierarchy'
 options=('!strip' '!debug' '!lto' '!buildflags')
 source=("$url/releases/download/v$pkgver/$pkgname-src-$pkgver.tar.gz"
         "$url/releases/download/v$pkgver/$pkgname-vendor-$pkgver.tar.gz")
-sha256sums=('ace164db99e4eca39b547cd868c67b6650804bf7c035b2efaf57e01eb252731a'
+sha256sums=('56e2194c2ceeb53bf40f3b66485b8fd06f0d273f96833bb8557cd3ec791cafca'
             'cb594a135c3822e519fe4539c8ae65afcd0aa2b55735cccabbd21bc2d65779ae')
 
 prepare() {
